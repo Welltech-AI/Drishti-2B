@@ -10,6 +10,11 @@
 [![Params](https://img.shields.io/badge/Params-2.21B-amber.svg)](#benchmarks)
 [![GGUF](https://img.shields.io/badge/Q4__K__M-1.20%20GiB-green.svg)](#quickstart-llamacpp--hot-swap)
 [![IndicOCR](https://img.shields.io/badge/IndicOCR%20(22%20Scripts)-79.39%25-orange.svg)](#benchmarks)
+[![Hugging Face Model](https://img.shields.io/badge/%F0%9F%A4%97%20HF-Drishti--2B-yellow.svg)](https://huggingface.co/Welltech-AI/Drishti-2B)
+[![Hugging Face GGUF](https://img.shields.io/badge/%F0%9F%A4%97%20GGUF-Drishti--2B--GGUF-yellow.svg)](https://huggingface.co/Welltech-AI/Drishti-2B-GGUF)
+[![Hugging Face Space](https://img.shields.io/badge/%F0%9F%A4%97%20Space-Drishti--2B--Demo-indigo.svg)](https://huggingface.co/spaces/Welltech-AI/Drishti-2B-Demo)
+
+> **Hugging Face Links:** [BF16 Model (`Welltech-AI/Drishti-2B`)](https://huggingface.co/Welltech-AI/Drishti-2B) · [GGUF Bundle (`Q4_K_M` / `Q8_0`)](https://huggingface.co/Welltech-AI/Drishti-2B-GGUF) · [4 Lossless LoRAs](https://huggingface.co/Welltech-AI/Drishti-2B-LoRAs) · [Interactive Demo Space](https://huggingface.co/spaces/Welltech-AI/Drishti-2B-Demo) · [HF Collection](https://huggingface.co/collections/Welltech-AI/drishti-2b-welltech-ai-6b0dd0d45fbfa1be10e41592)
 
 **`Drishti-2B`** *(lineage: `Welltech v7-soup` on `Qwen3.5-2B`)* is a **`2.21B` Apache-2.0 open Vision-Language Model** that fits in **`1.20 GiB` (`Q4_K_M`)** or **`1.87 GiB` (`Q8_0`)**, ships with **4 lossless `114`-module `llama.cpp` LoRAs (`~1 ms` runtime hot-swap, `0` dropped layers)**, and matches or beats **`4B–27B` open models and `GPT-4o`** on document VQA, OCR/handwritten math, 22-script Indic OCR, GUI screen grounding, and local tool agents.
 
