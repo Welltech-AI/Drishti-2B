@@ -1,0 +1,37 @@
+# Drishti-2B Q8_0 (Highest Precision Local GGUF, ~1.87 GiB)
+# Note: Adjust FROM to the local path or HF URI after downloading `drishti-2b-Q8_0.gguf`
+FROM ./drishti-2b-Q8_0.gguf
+
+PARAMETER temperature 0.0
+PARAMETER top_p 1.0
+PARAMETER top_k 20
+PARAMETER repeat_penalty 1.05
+PARAMETER num_ctx 32768
+PARAMETER stop "<|im_end|>"
+PARAMETER stop "<|endoftext|>"
+
+TEMPLATE """{{- if .Messages }}
+{{- range $i, $_ := .Messages }}
+{{- if eq .Role "system" }}<|im_start|>system
+{{ .Content }}<|im_end|>
+{{ else if eq .Role "user" }}<|im_start|>user
+{{ .Content }}<|im_end|>
+{{ else if eq .Role "assistant" }}<|im_start|>assistant
+{{ .Content }}<|im_end|>
+{{ end }}
+{{- end }}<|im_start|>assistant
+<think>
+
+</think>
+
+{{- else }}
+{{- if .System }}<|im_start|>system
+{{ .System }}<|im_end|>
+{{ end }}<|im_start|>user
+{{ .Prompt }}<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+
+{{ end }}"""
