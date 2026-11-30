@@ -1,6 +1,6 @@
 # Drishti-2B: How a 2.2B Apache-2.0 VLM Beat GPT-4o on DocVQA & 27B on Indic OCR — With ~1 ms Lossless GGUF LoRAs
 
-**Author:** Shashank Sharma (`Welltech AI`)  
+**Author:** Shashank Rathore (`Welltech AI`)  
 **Backbone:** Standard 24-layer `Qwen3.5-2B` (`2.21B` parameters) · **License:** `Apache-2.0` (`0` GPL-3.0 / CC-BY-NC data)  
 **Footprint:** `1.20 GiB` (`Q4_K_M`) / `1.87 GiB` (`Q8_0`) base GGUF + four `46–92 MiB` F16 specialist LoRA cartridges
 
