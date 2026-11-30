@@ -1,7 +1,7 @@
 ---
 title: Drishti-2B — 2.2B Vision-Language + Hot-Swappable LoRAs
 emoji: 🔮
-colorFrom: amber
+colorFrom: yellow
 colorTo: indigo
 sdk: gradio
 sdk_version: 5.31.0
@@ -9,7 +9,7 @@ app_file: app.py
 pinned: false
 license: apache-2.0
 suggested_hardware: zero-a10g
-short_description: 2.2B Apache-2.0 VLM beating 4B-27B models with 4 lossless LoRAs
+short_description: 2.2B Apache-2.0 VLM with ~1ms lossless GGUF LoRAs
 ---
 
 # Drishti-2B (Welltech AI) Interactive Demo
