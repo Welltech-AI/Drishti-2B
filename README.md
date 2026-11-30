@@ -4,6 +4,8 @@
 
 # Drishti-2B (Welltech AI)
 
+**Authors:** Shashank Rathore & Mayank Rathore (`Welltech AI`)
+
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Params](https://img.shields.io/badge/Params-2.21B-amber.svg)](#benchmarks)
 [![GGUF](https://img.shields.io/badge/Q4__K__M-1.20%20GiB-green.svg)](#quickstart-llamacpp--hot-swap)
