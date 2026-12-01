@@ -1,15 +1,17 @@
-"""Interactive Gradio 5 demo for Drishti-2B (Welltech AI).
+"""Interactive Gradio 5 Playground for Drishti-2B (Welltech AI).
 
 Supports two backends seamlessly:
-1. Local `llama-server --lora-init-without-apply` mode when `DRISHTI_LLAMA_SERVER_URL`
-   is set (instant sub-millisecond `POST /lora-adapters` hot-swapping).
-2. Hugging Face ZeroGPU / Transformers + PEFT fallback for 1-click cloud Spaces.
+1. Hugging Face ZeroGPU (`@spaces.GPU`) loading `Welltech-AI/Drishti-2B` (BF16) on CPU at
+   startup plus all 4 specialist PEFT LoRAs from `Welltech-AI/Drishti-2B-LoRAs`.
+2. Local `llama-server --lora-init-without-apply` mode when `DRISHTI_LLAMA_SERVER_URL`
+   is set (sub-millisecond `POST /lora-adapters` hot-swapping).
 """
 
 from __future__ import annotations
 
 import base64
 import io
+import math
 import os
 import re
 import time
@@ -23,7 +25,7 @@ from PIL import Image
 
 try:
     import spaces  # type: ignore
-    GPU_DECORATOR = spaces.GPU(duration=60)
+    GPU_DECORATOR = spaces.GPU(duration=90)
 except Exception:
     def GPU_DECORATOR(fn):
         return fn
@@ -33,9 +35,10 @@ BASE_MODEL_ID = os.environ.get("DRISHTI_BASE_MODEL", "Welltech-AI/Drishti-2B")
 LORA_REPO_ID = os.environ.get("DRISHTI_LORA_REPO", "Welltech-AI/Drishti-2B-LoRAs")
 LLAMA_URL = os.environ.get("DRISHTI_LLAMA_SERVER_URL", "").rstrip("/")
 EXAMPLES_DIR = Path(__file__).resolve().parent / "examples"
+END_IDS = [248046, 248044]
 
 ADAPTER_CHOICES = [
-    ("Base (General VQA / GUI Grounding / Math)", "base"),
+    ("Base (General VQA / GUI Grounding / Multi-turn Agent)", "base"),
     ("doc_mmstar_v7 (Documents & Invoices · 95.7% DocVQA)", "doc_mmstar_v7"),
     ("formula_hme_v7 (Handwritten Math & OCR · 861 OCRBench)", "formula_hme_v7"),
     ("indic_ocr_v7 (22 Indian Scripts · 79.4% IndicOCR)", "indic_ocr_v7"),
@@ -43,9 +46,22 @@ ADAPTER_CHOICES = [
 ]
 
 
+def _prep_image(image: Image.Image, max_pixels: int = 1280 * 1280) -> Image.Image:
+    im = image.convert("RGB")
+    w, h = im.size
+    scale = 1.0
+    if w * h > max_pixels:
+        scale = math.sqrt(max_pixels / (w * h))
+    if min(w, h) * scale < 56:
+        scale = 56.0 / max(1, min(w, h))
+    if abs(scale - 1.0) > 1e-3:
+        im = im.resize((max(56, round(w * scale)), max(56, round(h * scale))), Image.Resampling.LANCZOS)
+    return im
+
+
 def _encode_png_b64(image: Image.Image) -> str:
     buf = io.BytesIO()
-    image.convert("RGB").save(buf, format="PNG")
+    _prep_image(image).save(buf, format="PNG")
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
@@ -98,7 +114,7 @@ def _infer_via_llama_server(
     usage = data.get("usage") or {}
     comp_tok = int(usage.get("completion_tokens", 0) or 0)
     tps = round(comp_tok / dt, 1) if dt > 0 and comp_tok > 0 else 0.0
-    status = f"Backend: llama.cpp | Adapter: `{adapter}` (swap `{swap_ms} ms`) | `{dt}s` · `{comp_tok}` tok (`{tps} tok/s`)"
+    status = f"**Backend:** `llama.cpp` | **Adapter:** `{adapter}` (swap `{swap_ms} ms`) | **`{dt}s`** · `{comp_tok}` tok (`{tps} tok/s`)"
     return text.strip(), status
 
 
@@ -106,13 +122,14 @@ def _infer_via_llama_server(
 def _load_transformers_stack():
     import torch
     from peft import PeftModel
-    from transformers import AutoProcessor, Qwen3_5ForConditionalGeneration
+    from transformers import AutoModelForImageTextToText, AutoProcessor
 
-    processor = AutoProcessor.from_pretrained(BASE_MODEL_ID)
-    model = Qwen3_5ForConditionalGeneration.from_pretrained(
+    processor = AutoProcessor.from_pretrained(BASE_MODEL_ID, trust_remote_code=True)
+    # Load strictly onto CPU at startup; @spaces.GPU moves to CUDA dynamically per request
+    model = AutoModelForImageTextToText.from_pretrained(
         BASE_MODEL_ID,
-        torch_dtype=torch.bfloat16,
-        device_map="auto",
+        dtype=torch.bfloat16,
+        trust_remote_code=True,
     )
     loaded_adapters: list[str] = []
     for _, key in ADAPTER_CHOICES:
@@ -120,12 +137,12 @@ def _load_transformers_stack():
             continue
         try:
             if not loaded_adapters:
-                model = PeftModel.from_pretrained(model, LORA_REPO_ID, subfolder=key, adapter_name=key)
+                model = PeftModel.from_pretrained(model, LORA_REPO_ID, subfolder=key, adapter_name=key, is_trainable=False)
             else:
-                model.load_adapter(LORA_REPO_ID, subfolder=key, adapter_name=key)
+                model.load_adapter(LORA_REPO_ID, subfolder=key, adapter_name=key, is_trainable=False)
             loaded_adapters.append(key)
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[warn] failed loading adapter {key}: {e}", flush=True)
     model.eval()
     return model, processor, loaded_adapters
 
@@ -141,17 +158,26 @@ def _infer_via_transformers(
     import torch
 
     model, processor, loaded = _load_transformers_stack()
-    if adapter != "base" and adapter in loaded and hasattr(model, "set_adapter"):
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    if str(next(model.parameters()).device) != device:
+        model.to(device)
+
+    use_lora = adapter != "base" and adapter in loaded and hasattr(model, "set_adapter")
+    if use_lora:
         model.set_adapter(adapter)
         active_ctx = None
+        active_lbl = adapter
     elif hasattr(model, "disable_adapter"):
         active_ctx = model.disable_adapter()
+        active_lbl = "base"
     else:
         active_ctx = None
+        active_lbl = "base"
 
+    prep_img = _prep_image(image) if image is not None else None
     content = []
-    if image is not None:
-        content.append({"type": "image", "image": image.convert("RGB")})
+    if prep_img is not None:
+        content.append({"type": "image", "image": prep_img})
     content.append({"type": "text", "text": prompt})
     messages = [{"role": "user", "content": content}]
 
@@ -161,20 +187,28 @@ def _infer_via_transformers(
         add_generation_prompt=True,
         enable_thinking=bool(think_mode),
     )
+    if isinstance(rendered, list):
+        rendered = rendered[0]
+
     inputs = processor(
         text=[rendered],
-        images=[image.convert("RGB")] if image is not None else None,
+        images=[prep_img] if prep_img is not None else None,
         padding=True,
         return_tensors="pt",
-    ).to(model.device)
+    ).to(device)
 
+    gen_kwargs = {
+        "max_new_tokens": int(max_tokens),
+        "do_sample": False,
+        "eos_token_id": END_IDS,
+    }
     t0 = time.perf_counter()
-    with torch.inference_mode():
+    with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16, enabled=(device == "cuda")):
         if active_ctx is not None:
             with active_ctx:
-                out_ids = model.generate(**inputs, max_new_tokens=int(max_tokens), do_sample=False)
+                out_ids = model.generate(**inputs, **gen_kwargs)
         else:
-            out_ids = model.generate(**inputs, max_new_tokens=int(max_tokens), do_sample=False)
+            out_ids = model.generate(**inputs, **gen_kwargs)
     dt = round(time.perf_counter() - t0, 2)
 
     gen_ids = out_ids[0][inputs["input_ids"].shape[1]:]
@@ -182,7 +216,8 @@ def _infer_via_transformers(
     text = raw_text if think_mode else _strip_think(raw_text)
     toks = len(gen_ids)
     tps = round(toks / dt, 1) if dt > 0 else 0.0
-    status = f"Backend: ZeroGPU Transformers | Adapter: `{adapter}` | `{dt}s` · `{toks}` tok (`{tps} tok/s`)"
+    gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
+    status = f"**Backend:** `{gpu_name}` (ZeroGPU) | **Adapter:** `{active_lbl}` | **`{dt}s`** · `{toks}` tok (`{tps} tok/s`)"
     return text.strip(), status
 
 
@@ -240,33 +275,35 @@ def _sample_examples() -> list[list]:
 
 
 def build_demo() -> gr.Blocks:
-    with gr.Blocks(title="Drishti-2B — 2.2B Vision-Language + Hot-Swappable LoRAs", theme=gr.themes.Soft()) as demo:
+    with gr.Blocks(title="Drishti-2B — Live Playground (Welltech AI)", theme=gr.themes.Soft()) as demo:
         gr.Markdown(
             """
-            # Drishti-2B (Welltech AI) — 1 Base GGUF + 4 Lossless Hot-Swappable LoRAs
-            **2.21B `Qwen3.5-2B` • `1.20 GiB` Q4_K_M / `1.87 GiB` Q8_0 • Apache-2.0 Clean Hygiene**
-            Upload a document, equation, Indic script page, or UI screenshot and switch specialist LoRAs without reloading the base model.
+            # Drishti-2B (Welltech AI) — Live ZeroGPU Playground
+            **2.21B `Qwen3.5-2B` • `1.20 GiB` Q4_K_M / `1.87 GiB` Q8_0 • Apache-2.0 • 4 Hot-Swappable LoRAs**
+            By Shashank Rathore & Mayank Rathore · [Model](https://huggingface.co/Welltech-AI/Drishti-2B) · [GGUF](https://huggingface.co/Welltech-AI/Drishti-2B-GGUF) · [GitHub](https://github.com/Welltech-AI/Drishti-2B)
+
+            Upload any document, receipt, math formula, Indian script image, or UI screenshot (or ask a text-only coding/tool question) and test all 4 specialist LoRAs live.
             """
         )
         with gr.Row():
             with gr.Column(scale=1):
-                img_in = gr.Image(type="pil", label="Input Image")
+                img_in = gr.Image(type="pil", label="Input Image (Optional for text/tool tasks)")
                 prompt_in = gr.Textbox(
                     lines=3,
                     label="Prompt",
-                    placeholder="Ask about the image, extract JSON, transcribe LaTeX/Indic text, or locate UI elements...",
+                    placeholder="Extract JSON, transcribe Indic text/LaTeX, locate UI buttons, or ask a question...",
                 )
                 adapter_in = gr.Dropdown(
                     choices=ADAPTER_CHOICES,
                     value="base",
-                    label="Specialist LoRA Adapter (114 LM Modules · 0 Dropped Layers)",
+                    label="Specialist LoRA Adapter (114 LM Modules · 228/228 Tensors)",
                 )
                 with gr.Row():
                     think_in = gr.Checkbox(value=False, label="Think Mode (for MathVista / MMStar)")
-                    max_tok_in = gr.Slider(64, 2048, value=512, step=64, label="Max Output Tokens")
+                    max_tok_in = gr.Slider(64, 1536, value=512, step=64, label="Max Output Tokens")
                 run_btn = gr.Button("Run Drishti-2B", variant="primary")
             with gr.Column(scale=1):
-                out_text = gr.Textbox(lines=14, label="Model Output", show_copy_button=True)
+                out_text = gr.Textbox(lines=15, label="Model Output", show_copy_button=True)
                 out_meta = gr.Markdown("Ready.")
 
         examples = _sample_examples()
@@ -283,6 +320,10 @@ def build_demo() -> gr.Blocks:
             outputs=[out_text, out_meta],
         )
     return demo
+
+
+if not LLAMA_URL and os.environ.get("DRISHTI_SKIP_PRELOAD") != "1":
+    _load_transformers_stack()
 
 
 if __name__ == "__main__":
