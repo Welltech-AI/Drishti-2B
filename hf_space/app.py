@@ -1,8 +1,10 @@
 """Interactive Gradio 5 Playground for Drishti-2B (Welltech AI).
 
 Supports two backends seamlessly:
-1. Hugging Face ZeroGPU (`@spaces.GPU`) loading `Welltech-AI/Drishti-2B` (BF16) on CPU at
-   startup plus all 4 specialist PEFT LoRAs from `Welltech-AI/Drishti-2B-LoRAs`.
+1. Hugging Face ZeroGPU (`@spaces.GPU`):
+   - Pre-downloads `Welltech-AI/Drishti-2B` + 4 specialist LoRAs to local NVMe at startup
+     with ZERO `torch.cuda` calls in the parent process (preventing ZeroGPU fork poison).
+   - Loads BF16 base + all 4 LoRAs cleanly inside the `@spaces.GPU` worker on CUDA.
 2. Local `llama-server --lora-init-without-apply` mode when `DRISHTI_LLAMA_SERVER_URL`
    is set (sub-millisecond `POST /lora-adapters` hot-swapping).
 """
@@ -19,17 +21,18 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-import gradio as gr
-import requests
-from PIL import Image
-
+# Must be imported before torch / transformers / peft on HF ZeroGPU
 try:
     import spaces  # type: ignore
-    GPU_DECORATOR = spaces.GPU(duration=90)
+    GPU_DECORATOR = spaces.GPU(duration=120)
 except Exception:
     def GPU_DECORATOR(fn):
         return fn
 
+import gradio as gr
+import requests
+from huggingface_hub import snapshot_download
+from PIL import Image
 
 BASE_MODEL_ID = os.environ.get("DRISHTI_BASE_MODEL", "Welltech-AI/Drishti-2B")
 LORA_REPO_ID = os.environ.get("DRISHTI_LORA_REPO", "Welltech-AI/Drishti-2B-LoRAs")
@@ -44,6 +47,7 @@ ADAPTER_CHOICES = [
     ("indic_ocr_v7 (22 Indian Scripts · 79.4% IndicOCR)", "indic_ocr_v7"),
     ("tool_bfcl_v7 (Structured JSON & Tool Calling · 87.0% BFCL)", "tool_bfcl_v7"),
 ]
+LORA_NAMES = [k for _, k in ADAPTER_CHOICES if k != "base"]
 
 
 def _prep_image(image: Image.Image, max_pixels: int = 1280 * 1280) -> Image.Image:
@@ -119,32 +123,45 @@ def _infer_via_llama_server(
 
 
 @lru_cache(maxsize=1)
-def _load_transformers_stack():
+def _ensure_local_snapshots() -> tuple[str, str]:
+    base_dir = snapshot_download(
+        BASE_MODEL_ID,
+        allow_patterns=["*.json", "*.jinja", "*.safetensors", "tokenizer*", "preprocessor*"],
+    )
+    lora_dir = snapshot_download(
+        LORA_REPO_ID,
+        allow_patterns=[f"{name}/*" for name in LORA_NAMES],
+    )
+    return base_dir, lora_dir
+
+
+@lru_cache(maxsize=1)
+def _load_gpu_stack():
     import torch
     from peft import PeftModel
     from transformers import AutoModelForImageTextToText, AutoProcessor
 
-    processor = AutoProcessor.from_pretrained(BASE_MODEL_ID, trust_remote_code=True)
-    # Load strictly onto CPU at startup; @spaces.GPU moves to CUDA dynamically per request
+    base_dir, lora_dir = _ensure_local_snapshots()
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    processor = AutoProcessor.from_pretrained(base_dir, trust_remote_code=True)
     model = AutoModelForImageTextToText.from_pretrained(
-        BASE_MODEL_ID,
+        base_dir,
         dtype=torch.bfloat16,
         trust_remote_code=True,
-    )
+    ).to(device)
+
     loaded_adapters: list[str] = []
-    for _, key in ADAPTER_CHOICES:
-        if key == "base":
-            continue
-        try:
-            if not loaded_adapters:
-                model = PeftModel.from_pretrained(model, LORA_REPO_ID, subfolder=key, adapter_name=key, is_trainable=False)
-            else:
-                model.load_adapter(LORA_REPO_ID, subfolder=key, adapter_name=key, is_trainable=False)
-            loaded_adapters.append(key)
-        except Exception as e:
-            print(f"[warn] failed loading adapter {key}: {e}", flush=True)
+    for key in LORA_NAMES:
+        sub_path = str(Path(lora_dir) / key)
+        if not loaded_adapters:
+            model = PeftModel.from_pretrained(
+                model, sub_path, adapter_name=key, is_trainable=False, torch_device=device
+            )
+        else:
+            model.load_adapter(sub_path, adapter_name=key, is_trainable=False, torch_device=device)
+        loaded_adapters.append(key)
     model.eval()
-    return model, processor, loaded_adapters
+    return model, processor, loaded_adapters, device
 
 
 @GPU_DECORATOR
@@ -157,10 +174,7 @@ def _infer_via_transformers(
 ) -> tuple[str, str]:
     import torch
 
-    model, processor, loaded = _load_transformers_stack()
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    if str(next(model.parameters()).device) != device:
-        model.to(device)
+    model, processor, loaded, device = _load_gpu_stack()
 
     use_lora = adapter != "base" and adapter in loaded and hasattr(model, "set_adapter")
     if use_lora:
@@ -323,7 +337,7 @@ def build_demo() -> gr.Blocks:
 
 
 if not LLAMA_URL and os.environ.get("DRISHTI_SKIP_PRELOAD") != "1":
-    _load_transformers_stack()
+    _ensure_local_snapshots()
 
 
 if __name__ == "__main__":
