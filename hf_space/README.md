@@ -1,5 +1,5 @@
 ---
-title: Drishti-2B — 2.2B Vision-Language + Hot-Swappable LoRAs
+title: Drishti-2B — Live Playground (Welltech AI)
 emoji: 🔮
 colorFrom: yellow
 colorTo: indigo
@@ -9,15 +9,17 @@ app_file: app.py
 pinned: false
 license: apache-2.0
 suggested_hardware: zero-a10g
-short_description: 2.2B Apache-2.0 VLM with ~1ms lossless GGUF LoRAs
+short_description: Live ZeroGPU playground for Drishti-2B + 4 LoRAs
 ---
 
-# Drishti-2B (Welltech AI) Interactive Demo
+# Drishti-2B (Welltech AI) — Live ZeroGPU Playground
 
-Interactive playground for **Drishti-2B** (`2.21B` standard `Qwen3.5-2B` architecture, `Apache-2.0`):
-- **Document & Invoice VQA (`doc_mmstar_v7`)** — `95.69%` DocVQA ANLS (beats `GPT-4o` `92.8%`)
-- **Handwritten Math & OCR (`formula_hme_v7`)** — `86.1%` OCRBench (`861/1,000`) & `83.0%` HME
-- **22-Language Offline Indic OCR (`indic_ocr_v7`)** — `79.39%` word acc (`+29.8 pts` vs `Qwen3.8-27B`)
-- **Tool Calling (`tool_bfcl_v7`) & GUI Grounding (`Base`)** — `87.0%` BFCL-v3 & `88.05%` ScreenSpot-v2
+**Authors:** Shashank Rathore & Mayank Rathore (`Welltech AI`)
 
-Supports **local `llama-server` hot-swap mode** (set `DRISHTI_LLAMA_SERVER_URL=http://127.0.0.1:8080`) or **ZeroGPU Transformers + PEFT** automatically on Hugging Face Spaces.
+Interactive inference Space for **`Welltech-AI/Drishti-2B`** (`2.21B` standard `Qwen3.5-2B` architecture, `Apache-2.0`) with **all 4 lossless specialist LoRA adapters**:
+- **`doc_mmstar_v7`** — Documents & Invoices (`95.69%` DocVQA, beats `GPT-4o` `92.8%`)
+- **`formula_hme_v7`** — Handwritten Math & OCR (`861` OCRBench / `83.0%` HME)
+- **`indic_ocr_v7`** — Offline 22-Script Indic OCR (`79.39%` vs `Qwen3.8-27B` `49.6%`)
+- **`tool_bfcl_v7`** — Structured JSON & Tool Calling (`87.0%` BFCL-v3)
+
+Also works locally against `llama-server --lora-init-without-apply` by setting `DRISHTI_LLAMA_SERVER_URL=http://127.0.0.1:8080`.
