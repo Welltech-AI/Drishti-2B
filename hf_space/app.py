@@ -24,7 +24,7 @@ from typing import Optional
 # Must be imported before torch / transformers / peft on HF ZeroGPU
 try:
     import spaces  # type: ignore
-    GPU_DECORATOR = spaces.GPU(duration=120)
+    GPU_DECORATOR = spaces.GPU(duration=45)
 except Exception:
     def GPU_DECORATOR(fn):
         return fn
