@@ -1,4 +1,4 @@
-transformers @ git+https://github.com/huggingface/transformers.git
+transformers>=5.24.0
 peft>=0.15.0
 accelerate>=1.2.0
 huggingface_hub>=0.28.0
